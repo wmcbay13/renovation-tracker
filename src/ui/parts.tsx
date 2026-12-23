@@ -117,6 +117,8 @@ export function ItemMenu({ rec, siblings, extra = [], onGone, onCopy }: {
         <Modal title={recName(rec)} onClose={() => setOpen(false)}>
           <div className="menu">
             {extra.map(([l, f]) => <button key={l} onClick={run(f)}>{l}</button>)}
+            {/* Stays open while moving, so an item can go several places without reopening the menu. */}
+            {siblings && siblings.length > 1 && i >= 0 && <p className="note" role="status">Position {i + 1} of {siblings.length}</p>}
             {siblings && <button disabled={i <= 0} onClick={() => store.move(rec, siblings, -1)}>Move up</button>}
             {siblings && <button disabled={i < 0 || i === siblings.length - 1} onClick={() => store.move(rec, siblings, 1)}>Move down</button>}
             <button onClick={run(async () => { const c = await store.duplicate(rec); toast(`Copied "${recName(rec)}"`, () => store.setDeleted([c.id], true)); onCopy?.(c) })}>Duplicate</button>

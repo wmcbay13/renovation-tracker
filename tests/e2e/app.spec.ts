@@ -215,3 +215,59 @@ test('works offline after the first visit', async ({ page, context }) => {
   await expect(page.getByRole('heading', { name: 'Pinned', exact: true })).toBeVisible()
   await context.setOffline(false)
 })
+
+const menu = async (page: Page, name: string, action: string) => {
+  await page.getByLabel(`Options for ${name}`, { exact: true }).first().click()
+  await page.getByRole('dialog').getByRole('button', { name: action, exact: true }).click()
+}
+
+test('duplicate, reorder, archive and restore projects', async ({ page }) => {
+  await at(page, '/projects')
+  await menu(page, 'Garage Organization and Upgrade', 'Duplicate')
+  await expect(page.getByLabel('Project name')).toHaveValue('Garage Organization and Upgrade (copy)')
+  await at(page, '/projects')
+  await menu(page, 'Downstairs Bathroom Refresh', 'Move down')
+  await expect(page.getByText('Position 2 of 3')).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('.project h3 a').first()).toHaveText('Garage Organization and Upgrade')
+  await menu(page, 'Back Patio Makeover', 'Archive')
+  await expect(page.getByRole('link', { name: 'Back Patio Makeover' })).toHaveCount(0)
+  await at(page, '/settings')
+  await page.getByRole('listitem').filter({ hasText: 'Back Patio Makeover' }).getByRole('button', { name: 'Restore' }).click()
+  await at(page, '/projects')
+  await expect(page.getByRole('link', { name: 'Back Patio Makeover' })).toBeVisible()
+})
+
+test('drag a card to another status', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Phones change status with the menu on each card')
+  await at(page, '/projects')
+  await page.getByRole('button', { name: 'Status board' }).click()
+  const ready = page.locator('.board section').nth(2)
+  await page.locator('.board .project').filter({ hasText: 'Back Patio' }).dragTo(ready)
+  await expect(ready.getByRole('link', { name: 'Back Patio Makeover' })).toBeVisible()
+})
+
+test('own template starts a project that prints', async ({ page }) => {
+  await at(page, '/inspiration/templates')
+  await page.getByRole('button', { name: 'Add my own template' }).click()
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Mudroom hooks')
+  await page.locator('[name=tasks]').fill('Find studs\nHang rail')
+  await page.locator('[name=materials]').fill('Hook rail | 25')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.locator('.card').filter({ hasText: 'Mudroom hooks' }).getByRole('button', { name: 'Start project' }).click()
+  await expect(page.locator('.material').filter({ hasText: 'Hook rail' }).getByText('$25', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Print' }).click()
+  await expect(page.getByText('Find studs')).toBeVisible()
+})
+
+test('unreadable files are refused and nothing is lost', async ({ page }) => {
+  const junk = { name: 'x.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') }
+  await at(page, '/settings')
+  await page.getByLabel('Import backup').setInputFiles(junk)
+  await expect(page.getByText("isn't a Renovation Tracker backup")).toBeVisible()
+  await at(page, '/')
+  await openBath(page)
+  await page.getByLabel('Add photos').setInputFiles({ ...junk, name: 'x.jpg', mimeType: 'image/jpeg' })
+  await expect(page.getByText("couldn't be read")).toBeVisible()
+  await expect(page.locator('figure')).toHaveCount(0)
+})
