@@ -1,0 +1,183 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { COLORS } from '../../src/data/colors'
+import { STYLES } from '../../src/data/styles'
+import { AREA_NAMES, roomOf, STARTERS, TEMPLATES } from '../../src/data/templates'
+import { importCopy, importReplace, makeBackup, readBackup } from '../../src/lib/backup'
+import { projectCsv, toCsv } from '../../src/lib/csv'
+import { estimate, sizedQty } from '../../src/lib/estimate'
+import { proFlags } from '../../src/lib/flags'
+import { safeUrl } from '../../src/lib/format'
+import { LocalRepo } from '../../src/store/repo'
+import { newProject, Store } from '../../src/store/store'
+
+let n = 0
+let s: Store
+const open = async (name: string) => { const x = new Store(new LocalRepo(name)); await x.init(); return x }
+let db = ''
+beforeEach(async () => { db = 'test' + ++n; s = await open(db) })
+
+describe('library', () => {
+  it('meets the requested sizes, with valid unique entries', () => {
+    expect(COLORS.length).toBeGreaterThanOrEqual(60)
+    expect(STYLES.length).toBeGreaterThanOrEqual(12)
+    expect(TEMPLATES.length).toBeGreaterThanOrEqual(20)
+    const names = COLORS.map((c) => c.name)
+    for (const list of [names, COLORS.map((c) => c.hex), STYLES.map((x) => x.id), TEMPLATES.map((x) => x.id)]) expect(new Set(list).size).toBe(list.length)
+    for (const c of COLORS) {
+      expect(c.hex).toMatch(/^#[0-9A-F]{6}$/)
+      expect(c.undertone).toBeTruthy()
+      expect(c.pairs).toHaveLength(3)
+      for (const p of c.pairs) expect(names, `${c.name} pairs`).toContain(p)
+    }
+    for (const x of STYLES) expect(x.description && x.materials.length && x.features.length && x.palette.length).toBeTruthy()
+    for (const t of TEMPLATES) expect(t.tasks.length && t.materials.length && t.time && t.low < t.high).toBeTruthy()
+    for (const room of ['bath', 'garage', 'patio'] as const) expect(TEMPLATES.some((t) => t.rooms.includes(room))).toBe(true)
+  })
+  it('recognizes every starting area', () => { for (const a of AREA_NAMES) expect(roomOf(a), a).not.toBeNull() })
+})
+
+describe('budget', () => {
+  const base = { labor: null, contingency: 15, mode: 'DIY' as const }
+  it('adds materials, labor and contingency', () => {
+    const e = estimate({ ...base, labor: 200 }, [{ qty: 3, unitCost: 19.99 }, { qty: 2.5, unitCost: 4 }])
+    expect(e).toMatchObject({ materials: 69.97, contingency: 40.5, total: 310.47, state: 'full' })
+  })
+  it('labels gaps instead of treating them as zero', () => {
+    expect(estimate(base, []).state).toBe('none')
+    expect(estimate(base, [{ qty: null, unitCost: 5 }]).state).toBe('none')
+    expect(estimate(base, [{ qty: null, unitCost: 5 }, { qty: 1, unitCost: 5 }])).toMatchObject({ state: 'partial', missing: 1, total: 5.75 })
+    expect(estimate({ ...base, mode: 'Hire Out' }, [{ qty: 1, unitCost: 5 }])).toMatchObject({ state: 'partial', laborMissing: true })
+  })
+  it('sizes quantities only when it has the measurements', () => {
+    const room = { lengthFt: 10, widthFt: 10, heightFt: null }
+    expect(sizedQty({ basis: 'floor', per: 1, extra: 1.1 }, room)).toBe(110)
+    expect(sizedQty({ basis: 'walls', per: 350, extra: 2 }, room)).toBeNull()
+    expect(sizedQty({ basis: 'walls', per: 350, extra: 2 }, { ...room, heightFt: 8 })).toBe(2)
+    expect(sizedQty({ basis: 'floor', per: 1, extra: 1 }, { ...room, widthFt: null })).toBeNull()
+  })
+})
+
+describe('text helpers', () => {
+  it('flags pro work without flagging paint', () => {
+    expect(proFlags(['Install vanity', 'Check wiring', 'Remove load-bearing wall'])).toEqual(['Plumbing', 'Electrical', 'Structural'])
+    expect(proFlags(['Paint two coats', 'Hang curtains'])).toEqual([])
+  })
+  it('escapes CSV and defuses formulas', () => {
+    expect(toCsv([['a,b', 'say "hi"', '=SUM(A1)', 2, null]])).toBe('"a,b","say ""hi""",\'=SUM(A1),2,')
+  })
+  it('only links http addresses', () => {
+    expect(safeUrl('javascript:alert(1)')).toBeNull()
+    expect(safeUrl('https://example.com/x')).toBe('https://example.com/x')
+  })
+})
+
+describe('store', () => {
+  it('starts with 13 areas and three pinned projects, sizes blank', () => {
+    expect(s.list('areas')).toHaveLength(13)
+    const ps = s.list('projects')
+    expect(ps.map((p) => p.pinned)).toEqual([true, true, true])
+    expect(ps.map((p) => s.areaName(p.areaId))).toEqual(STARTERS.map((x) => x.area))
+    for (const p of ps) {
+      expect(s.materialsOf(p.id).some((m) => m.qty == null && m.sizing)).toBe(true)
+      expect(p.rangeLow).toBeGreaterThan(0)
+      expect(p.intake.lengthFt).toBeNull()
+    }
+  })
+  it('keeps edits after reopening and does not seed twice', async () => {
+    const p = s.list('projects')[0]
+    s.patch(p, { name: 'Powder room' })
+    s.patch(p, { notes: 'x' })
+    await s.flush()
+    const again = await open(db)
+    expect(again.list('projects')).toHaveLength(3)
+    expect(again.get('projects', p.id)).toMatchObject({ name: 'Powder room', notes: 'x', v: 3 })
+  })
+  it('deletes and undoes, hiding children meanwhile', async () => {
+    const p = s.list('projects')[0]
+    s.setDeleted([p.id], true)
+    expect(s.list('projects')).toHaveLength(2)
+    s.setDeleted([p.id], false)
+    expect(s.tasksOf(p.id).length).toBeGreaterThan(0)
+  })
+  it('removes long-deleted projects with their children', async () => {
+    const p = s.list('projects')[0]
+    s.patch(p, { deletedAt: Date.now() - 31 * 86_400_000 })
+    await s.flush()
+    const again = await open(db)
+    expect([...again.state.recs.values()].some((r) => r.id === p.id || ('projectId' in r && r.projectId === p.id))).toBe(false)
+  })
+  it('reorders', () => {
+    const [a, b] = s.list('areas')
+    s.move(a, s.list('areas'), 1)
+    expect(s.list('areas').slice(0, 2).map((x) => x.id)).toEqual([b.id, a.id])
+  })
+  it('duplicates a project with its contents, reset for a new run', async () => {
+    const p = s.list('projects')[0]
+    s.patch(s.tasksOf(p.id)[0], { done: true })
+    s.patch(p, { actual: 50 })
+    const c = await s.duplicate(p)
+    expect(s.tasksOf(c.id)).toHaveLength(s.tasksOf(p.id).length)
+    expect(s.tasksOf(c.id).some((t) => t.done)).toBe(false)
+    expect(s.get('projects', c.id)).toMatchObject({ actual: null, pinned: false })
+  })
+  it('turns an idea into a project and back', () => {
+    const i = s.add('ideas', { name: 'Nook', areaId: null, notes: 'window seat', colors: [{ name: 'Sage', hex: '#AABBCC' }], style: 'Japandi', projectId: null })
+    const p = s.convertIdea(i)
+    expect(p).toMatchObject({ name: 'Nook', notes: 'window seat', style: 'Japandi', colors: i.colors })
+    s.undoConvert(i.id, p.id)
+    expect(s.get('projects', p.id)).toBeUndefined()
+    expect(s.get('ideas', i.id)?.projectId).toBeNull()
+  })
+  it('fills sized quantities but keeps typed ones', () => {
+    const p = s.list('projects')[0]
+    const typed = s.materialsOf(p.id).find((m) => m.sizing?.basis === 'floor')!
+    s.patch(typed, { qty: 7, qtyAuto: false })
+    const filled = s.applyIntake(p, { intake: { ...p.intake, lengthFt: 8, widthFt: 5, heightFt: 8, done: true } })
+    expect(filled).toBe(1)
+    expect(s.get('materials', typed.id)!.qty).toBe(7)
+    expect(s.materialsOf(p.id).find((m) => m.sizing?.basis === 'walls')!.qty).toBe(2)
+  })
+  it('exports a project to CSV', () => {
+    const p = s.list('projects')[0]
+    const csv = projectCsv(p, 'Bath', s.tasksOf(p.id), s.materialsOf(p.id))
+    expect(csv).toContain('Vanity with top,1,each,600,600')
+    expect(csv).toContain('Needs estimate')
+  })
+})
+
+describe('backup', () => {
+  const photo = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
+  it('restores everything, photos included, on another device', async () => {
+    const p = s.list('projects')[0]
+    const ph = s.add('photos', { projectId: p.id, caption: 'Before' }, photo())
+    s.setDeleted([s.list('ideas')[0]?.id ?? s.list('lists')[0].id], true)
+    await s.flush()
+    const b = readBackup(await makeBackup(s))
+    const other = await open(db + 'b')
+    await importReplace(other, b)
+    const again = await open(db + 'b')
+    expect(again.list('projects').map((x) => x.id)).toEqual(s.list('projects').map((x) => x.id))
+    expect(new Uint8Array(await (await again.repo.getBlob(ph.id))!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    expect(again.list('lists')).toHaveLength(1)
+  })
+  it('adds a copy without touching what is there', async () => {
+    const p = s.list('projects')[0]
+    s.add('photos', { projectId: p.id, caption: '' }, photo())
+    await s.flush()
+    const b = readBackup(await makeBackup(s))
+    s.patch(p, { name: 'Changed since' })
+    expect(await importCopy(s, b)).toBe(3)
+    expect(s.list('projects')).toHaveLength(6)
+    expect(s.list('areas')).toHaveLength(13)
+    expect(s.get('projects', p.id)!.name).toBe('Changed since')
+    const copy = s.list('projects').find((x) => x.name === p.name)!
+    expect(s.tasksOf(copy.id)).toHaveLength(s.tasksOf(p.id).length)
+    expect(await s.repo.getBlob(s.photosOf(copy.id)[0].id)).toBeTruthy()
+  })
+  it('rejects other files', () => {
+    expect(() => readBackup(new Uint8Array([1, 2, 3]))).toThrow(/isn't a Renovation Tracker backup/)
+  })
+})
+
+it('leaves labor and measurements unset on new projects', () => expect(newProject('x')).toMatchObject({ labor: null, contingency: 15 }))
