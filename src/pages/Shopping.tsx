@@ -4,7 +4,7 @@ import { lineTotal } from '../lib/estimate'
 import { money, plural, safeUrl } from '../lib/format'
 import { store, useStore } from '../store/store'
 import { toast } from '../ui/feedback'
-import { Empty, Select } from '../ui/parts'
+import { Empty, IconTitle, roomIcon, Select } from '../ui/parts'
 
 /** Unpurchased materials from active projects, in project order. */
 export const shoppingRows = (areaId: string | null = null) =>
@@ -23,12 +23,12 @@ export function Shopping() {
       <div className="head"><h1>Shopping list</h1><div className="actions"><a className="btn" href="#/print/shopping">Print</a><button className="btn" onClick={() => downloadCsv('shopping-list.csv', shoppingCsv(rows))}>CSV</button></div></div>
       <div className="filters"><AllAreas value={area} onChange={setArea} /></div>
       {rows.length ? <p><b>{plural(rows.length, 'item')}</b>, about <b>{money(total)}</b>{missing > 0 && <> plus <span className="tag warn">{plural(missing, 'item')} need estimates</span></>}</p>
-        : <Empty title="Nothing to buy"><p>Materials you add to projects show up here until you check them off.</p><a className="btn" href="#/projects">Go to projects</a></Empty>}
+        : <Empty icon="shopping" title="Nothing to buy"><p>Materials you add to projects show up here until you check them off.</p><a className="btn" href="#/projects">Go to projects</a></Empty>}
       {ids.map((id) => {
         const mine = rows.filter((r) => r.projectId === id)
         return (
           <section className="card" key={id}>
-            <h2><a href={`#/projects/${id}`}>{mine[0].project}</a></h2>
+            <IconTitle icon={roomIcon(store.areaName(store.get('projects', id)?.areaId ?? null))}><a href={`#/projects/${id}`}>{mine[0].project}</a></IconTitle>
             <ul className="rows">{mine.map(({ m }) => {
               const line = lineTotal(m)
               const url = safeUrl(m.store)

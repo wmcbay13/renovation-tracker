@@ -19,7 +19,7 @@ const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 
 test('every screen fits and renders', async ({ page }, info) => {
-  for (const path of ['', 'projects', 'ideas', 'ideas/lists', 'inspiration/colors', 'inspiration/styles', 'inspiration/templates', 'inspiration/inspire', 'shopping', 'search', 'settings', 'print/shopping']) {
+  for (const path of ['', 'projects', 'ideas', 'ideas/lists', 'inspiration/colors', 'inspiration/styles', 'inspiration/templates', 'inspiration/inspire', 'preview', 'shopping', 'search', 'settings', 'print/shopping']) {
     await at(page, '/' + path)
     await expect(page.getByRole('heading').first()).toBeVisible()
     await noSideScroll(page)
@@ -270,4 +270,69 @@ test('unreadable files are refused and nothing is lost', async ({ page }) => {
   await page.getByLabel('Add photos').setInputFiles({ ...junk, name: 'x.jpg', mimeType: 'image/jpeg' })
   await expect(page.getByText("couldn't be read")).toBeVisible()
   await expect(page.locator('figure')).toHaveCount(0)
+})
+
+test('dark mode toggles, survives a reload, and can follow the device', async ({ page }, info) => {
+  const theme = () => page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.documentElement).backgroundColor].join(' '))
+  await expect.poll(theme).toBe('light rgb(250, 246, 240)')
+  await page.getByRole('button', { name: 'Dark mode' }).click()
+  await expect.poll(theme).toBe('dark rgb(28, 24, 20)')
+  await page.reload()
+  await expect.poll(theme).toBe('dark rgb(28, 24, 20)')
+  if (process.env.SHOTS)
+    for (const path of ['', 'preview', 'inspiration/styles', 'inspiration/templates', 'shopping', 'settings', 'projects']) {
+      await at(page, '/' + path)
+      await noSideScroll(page)
+      await page.screenshot({ path: `${process.env.SHOTS}/${info.project.name}-dark-${path.replace('/', '-') || 'home'}.png`, fullPage: path === 'preview' })
+    }
+  await at(page, '/print/shopping')
+  await expect(page.locator('.sheet')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await at(page, '/settings')
+  await page.getByRole('button', { name: 'Match device' }).click()
+  await expect.poll(theme).toContain('light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(theme).toContain('dark')
+})
+
+test('preview: change parts, lock, shuffle, undo, save, reopen', async ({ page }) => {
+  await at(page, '/preview')
+  await page.getByLabel('Room to preview').selectOption('Kitchen')
+  const part = page.getByTestId('part')
+  // Tapping the drawing picks that surface.
+  await page.locator('.stage [data-slot=floor]').first().click({ position: { x: 12, y: 35 } })
+  await expect(part).toContainText('Wood planks')
+  await page.getByRole('button', { name: 'Concrete', exact: true }).click()
+  await expect(part).toContainText('Concrete, bare concrete')
+  await page.getByRole('button', { name: 'Walls', exact: true }).click()
+  await page.getByRole('button', { name: 'Lagoon Teal', exact: true }).click()
+  await expect(part).toContainText('Lagoon Teal paint')
+  await expect(page.locator('.stage [data-slot=wall]').first()).toHaveAttribute('fill', '#2F7378')
+  await page.getByLabel('Keep Walls when shuffling').click()
+  await page.getByRole('button', { name: 'Shuffle' }).click()
+  await expect(part).toContainText('Lagoon Teal paint')
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('button', { name: 'Floor', exact: true }).click()
+  await expect(part).toContainText('Concrete, bare concrete')
+  await page.getByRole('button', { name: 'Save look' }).click()
+  await page.getByRole('textbox', { name: 'Name this look' }).fill('Teal kitchen')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await page.reload()
+  await page.locator('.looks .card').filter({ hasText: 'Teal kitchen' }).getByRole('button', { name: 'Open and edit' }).click()
+  await expect(part).toContainText('Lagoon Teal paint')
+  await expect(page.getByRole('button', { name: 'Update "Teal kitchen"' })).toBeVisible()
+})
+
+test('preview: send a look to a project and undo it', async ({ page }) => {
+  await openBath(page)
+  const id = await page.evaluate(() => location.hash.split('/').pop())
+  await page.getByRole('link', { name: 'Preview in a room' }).click()
+  await expect(page.getByLabel('Room to preview')).toHaveValue('bath')
+  await page.getByRole('button', { name: 'Add colors and finishes' }).click()
+  await expect(page.getByText('Added colors and finishes to Downstairs')).toBeVisible()
+  await at(page, `/projects/${id}`)
+  await expect(page.getByRole('button', { name: 'Remove Deep Harbor' })).toBeVisible()
+  await expect(page.locator('.material').filter({ hasText: 'Vanity top: Marble' })).toContainText('Needs estimate')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('button', { name: 'Remove Deep Harbor' })).toHaveCount(0)
+  await expect(page.locator('.material').filter({ hasText: 'Vanity top' })).toHaveCount(0)
 })

@@ -4,7 +4,10 @@ import { dateLabel } from '../lib/format'
 import { estimate } from '../lib/estimate'
 import { store, newProject } from '../store/store'
 import { PRIORITIES, STATUSES, type Project } from '../types'
-import { AreaSelect, BudgetLine, Icon, ItemMenu, Progress, Select, StatusTag } from './parts'
+import { dress } from '../data/rooms'
+import { roomOf } from '../data/templates'
+import { RoomScene } from './scene'
+import { AreaLine, AreaSelect, BudgetLine, Icon, ItemMenu, Progress, Select, StatusTag } from './parts'
 
 export const BUDGETS = [['', 'Any budget'], ['none', 'Needs estimate'], ['0-500', 'Under $500'], ['500-2500', '$500 to $2,500'], ['2500-10000', '$2,500 to $10,000'], ['10000-', '$10,000 and up']] as [string, string][]
 export interface Filters { area: string; status: string; priority: string; budget: string }
@@ -34,11 +37,13 @@ export function FilterBar({ f, set }: { f: Filters; set: (f: Filters) => void })
 
 export function ProjectCard({ p, siblings, compact }: { p: Project; siblings?: Project[]; compact?: boolean }) {
   const tasks = store.tasksOf(p.id)
+  const room = roomOf(store.areaName(p.areaId)) ?? roomOf(p.name) ?? 'living'
   return (
     <article className="card project" draggable={compact} onDragStart={(e) => e.dataTransfer.setData('text/project', p.id)}>
+      {!compact && <div className="art"><RoomScene room={room} parts={p.colors.length ? dress(room, p.colors) : undefined} fill /></div>}
       <header>
         <div>
-          <small>{store.areaName(p.areaId)}</small>
+          <AreaLine id={p.areaId} />
           <h3>{p.pinned && <span className="pin" title="Pinned"><Icon name="pin" fill /><span className="sr">Pinned </span></span>}<a href={`#/projects/${p.id}`}>{p.name}</a></h3>
         </div>
         <ItemMenu rec={p} siblings={siblings} extra={[[p.pinned ? 'Unpin' : 'Pin to top', () => store.patch(p, { pinned: !p.pinned })]]} onCopy={(c) => go('projects/' + c.id)} />

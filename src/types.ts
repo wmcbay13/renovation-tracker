@@ -148,6 +148,19 @@ export interface TemplateItem {
   difficulty: 'Easy' | 'Moderate' | 'Hard'
   time: string
 }
+export const SLOTS = ['wall', 'trim', 'floor', 'main', 'top', 'accent', 'metal'] as const
+export type Slot = (typeof SLOTS)[number]
+export interface Part extends Swatch {
+  finish: string
+}
+export type Parts = Record<Slot, Part>
+/** A saved combination from the preview. */
+export interface Look extends Base {
+  kind: 'looks'
+  name: string
+  room: Room
+  parts: Parts
+}
 export type LibraryItem = ColorItem | StyleItem | TemplateItem
 /** A library entry the user made. */
 export interface OwnItem extends Base {
@@ -155,7 +168,7 @@ export interface OwnItem extends Base {
   item: LibraryItem
 }
 
-export type Rec = Area | Project | Task | Material | Photo | Idea | List | ListItem | Favorite | OwnItem
+export type Rec = Area | Project | Task | Material | Photo | Idea | List | ListItem | Favorite | OwnItem | Look
 export type Kind = Rec['kind']
 export type RecOf<K extends Kind> = Extract<Rec, { kind: K }>
 export interface Meta {

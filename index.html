@@ -8,6 +8,13 @@
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <script>
+      // Runs before the page paints, so dark mode never flashes white.
+      try {
+        const t = localStorage.getItem('theme')
+        document.documentElement.dataset.theme = t === 'dark' || t === 'light' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      } catch {}
+    </script>
     <title>Renovation Idea Tracker</title>
   </head>
   <body>

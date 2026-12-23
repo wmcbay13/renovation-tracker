@@ -38,7 +38,7 @@ export function Search() {
       <h1>Search</h1>
       <input type="search" className="bigsearch" autoFocus aria-label="Search everything" placeholder="Search projects, materials, ideas, colors…" value={q} onChange={(e) => setQ(e.target.value)} />
       <FilterBar f={f} set={setF} />
-      {!active ? <Empty title="Find anything"><p>Search everything in the app, or use the filters to narrow your projects.</p></Empty>
+      {!active ? <Empty icon="search" title="Find anything"><p>Search everything in the app, or use the filters to narrow your projects.</p></Empty>
         : <p className="note" role="status">{plural(projects.length + rows.length, 'result')}{filtering && ' (filters limit results to projects, their tasks and materials)'}</p>}
       {active && <div className="grid">{projects.map((p) => <ProjectCard key={p.id} p={p} />)}</div>}
       {rows.length > 0 && <ul className="card plain">{rows.map((r) => <li key={r.id}><a href={r.href}>{r.text}</a><small>{r.where}</small></li>)}</ul>}

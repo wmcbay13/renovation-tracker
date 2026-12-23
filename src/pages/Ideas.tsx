@@ -3,7 +3,7 @@ import { go } from '../lib/router'
 import { store, useStore } from '../store/store'
 import type { Idea, List } from '../types'
 import { promptBox, toast } from '../ui/feedback'
-import { AddBox, AreaSelect, Empty, Field, GrowInput, ItemMenu, Select } from '../ui/parts'
+import { AddBox, AreaLine, AreaSelect, Empty, Field, GrowInput, ItemMenu, Select } from '../ui/parts'
 import { Chips, StyleSelect, SwatchPicker } from '../ui/swatches'
 
 /** Ideas not yet turned into a project that still exists. */
@@ -21,14 +21,14 @@ export function Ideas({ tab }: { tab?: string }) {
       {onLists ? (
         <>
           <AddBox label="New list name" button="Add list" onAdd={(name) => store.add('lists', { name })} />
-          {!lists.length && <Empty title="No lists yet"><p>Make one for anything, such as "Someday" or "Weekend Jobs".</p></Empty>}
+          {!lists.length && <Empty icon="tasks" title="No lists yet"><p>Make one for anything, such as "Someday" or "Weekend Jobs".</p></Empty>}
           <div className="grid">{lists.map((l) => <ListCard key={l.id} l={l} all={lists} />)}</div>
         </>
       ) : (
         <>
           <p className="note">For things you haven't committed to. Turn any idea into a project when you're ready.</p>
           <AddBox label="New idea" button="Add idea" onAdd={(name) => store.add('ideas', { name, areaId: null, notes: '', colors: [], style: '', projectId: null })} />
-          {!ideas.length && <Empty title="No ideas yet"><p>Jot one down above, or let the app suggest something.</p><a className="btn" href="#/inspiration/inspire">Inspire me</a></Empty>}
+          {!ideas.length && <Empty icon="ideas" title="No ideas yet"><p>Jot one down above, or let the app suggest something.</p><a className="btn" href="#/inspiration/inspire">Inspire me</a></Empty>}
           <div className="grid">{ideas.map((i) => <IdeaCard key={i.id} i={i} all={ideas} />)}</div>
         </>
       )}
@@ -41,7 +41,7 @@ function IdeaCard({ i, all }: { i: Idea; all: Idea[] }) {
   const set = (x: Partial<Idea>) => store.patch(i, x)
   return (
     <article className="card stack">
-      <header><div><small>{store.areaName(i.areaId)}</small><h3>{i.name}</h3></div><ItemMenu rec={i} siblings={all} extra={[['Edit', () => setOpen(true)]]} /></header>
+      <header><div><AreaLine id={i.areaId} /><h3>{i.name}</h3></div><ItemMenu rec={i} siblings={all} extra={[['Edit', () => setOpen(true)]]} /></header>
       {open ? (
         <>
           <Field label="Name"><input value={i.name} onChange={(e) => set({ name: e.target.value })} /></Field>

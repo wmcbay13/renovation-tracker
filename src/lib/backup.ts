@@ -1,9 +1,10 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { Store } from '../store/store'
-import type { Kind, Meta, Rec } from '../types'
+import { ROOMS } from '../data/rooms'
+import { SLOTS, type Kind, type Meta, type Rec } from '../types'
 
 const APP = 'renovation-idea-tracker'
-const KINDS: Kind[] = ['areas', 'projects', 'tasks', 'materials', 'photos', 'ideas', 'lists', 'listItems', 'library', 'favorites']
+const KINDS: Kind[] = ['areas', 'projects', 'tasks', 'materials', 'photos', 'ideas', 'lists', 'listItems', 'library', 'favorites', 'looks']
 export interface Backup {
   records: Rec[]
   meta: Meta
@@ -27,7 +28,7 @@ const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object
 const TEXT: Partial<Record<Kind, string[]>> = {
   areas: ['name'], projects: ['name', 'description', 'notes', 'style', 'status', 'priority', 'mode', 'targetDate'], tasks: ['projectId', 'text'],
   materials: ['projectId', 'item', 'unit', 'store'], photos: ['projectId', 'caption'], ideas: ['name', 'notes', 'style'],
-  lists: ['name'], listItems: ['listId', 'text'], favorites: ['itemId'],
+  lists: ['name'], listItems: ['listId', 'text'], favorites: ['itemId'], looks: ['name', 'room'],
 }
 function validRec(r: unknown): r is Rec {
   if (!isObj(r) || typeof r.id !== 'string' || !KINDS.includes(r.kind as Kind)) return false
@@ -35,6 +36,10 @@ function validRec(r: unknown): r is Rec {
   if (!(TEXT[r.kind as Kind] ?? []).every((k) => typeof r[k] === 'string')) return false
   if (r.kind === 'projects' && !(isObj(r.intake) && Array.isArray(r.colors) && Number.isFinite(r.contingency))) return false
   if (r.kind === 'ideas' && !Array.isArray(r.colors)) return false
+  if (r.kind === 'looks') {
+    const parts = r.parts
+    return (r.room as string) in ROOMS && isObj(parts) && SLOTS.every((k) => { const p = parts[k]; return isObj(p) && [p.name, p.hex, p.finish].every((x) => typeof x === 'string') })
+  }
   return r.kind !== 'library' || (isObj(r.item) && typeof r.item.name === 'string')
 }
 

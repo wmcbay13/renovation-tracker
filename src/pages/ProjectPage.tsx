@@ -8,7 +8,7 @@ import { go } from '../lib/router'
 import { store, useStore } from '../store/store'
 import { MODES, PRIORITIES, STATUSES, type Intake, type Material, type Photo, type Project } from '../types'
 import { promptBox, toast } from '../ui/feedback'
-import { AddBox, AreaSelect, deleteRec, Empty, Field, GrowInput, Icon, ItemMenu, NumInput, Progress, Select } from '../ui/parts'
+import { AddBox, AreaSelect, deleteRec, Empty, Field, GrowInput, Icon, IconTitle, ItemMenu, NumInput, Progress, Select } from '../ui/parts'
 import { SwatchPicker, StyleSelect } from '../ui/swatches'
 
 export function ProjectPage({ id }: { id: string }) {
@@ -38,7 +38,7 @@ export function ProjectPage({ id }: { id: string }) {
       <IntakeCard key={id} p={p} />
 
       <section className="card">
-        <h2>Details</h2>
+        <IconTitle icon="details">Details</IconTitle>
         <div className="fields">
           <Field label="Status"><Select value={p.status} options={STATUSES} onChange={(status) => set({ status })} /></Field>
           <Field label="Area"><AreaSelect value={p.areaId} onChange={(areaId) => set({ areaId })} /></Field>
@@ -51,7 +51,7 @@ export function ProjectPage({ id }: { id: string }) {
       </section>
 
       <section className="card">
-        <h2>Tasks</h2>
+        <IconTitle icon="tasks">Tasks</IconTitle>
         <Progress done={tasks.filter((t) => t.done).length} total={tasks.length} />
         <ul className="rows">{tasks.map((t) => (
           <li key={t.id} className={t.done ? 'done' : ''}>
@@ -65,14 +65,14 @@ export function ProjectPage({ id }: { id: string }) {
       </section>
 
       <section className="card">
-        <h2>Materials</h2>
+        <IconTitle icon="box">Materials</IconTitle>
         {!mats.length && <p className="note"><span className="tag warn">Needs estimate</span> Add what you'll need to buy, and the budget adds itself up.</p>}
         <ul className="rows">{mats.map((m) => <MaterialRow key={m.id} m={m} all={mats} />)}</ul>
         <AddBox label="New material" onAdd={(item) => store.add('materials', { projectId: id, item, qty: 1, unit: 'each', unitCost: null, store: '', purchased: false, sizing: null, qtyAuto: false })} />
       </section>
 
       <section className="card">
-        <h2>Budget</h2>
+        <IconTitle icon="money">Budget</IconTitle>
         <div className="budget">
           <div className="fields">
             <Field label="Labor" hint={p.mode === 'DIY' ? 'Blank counts as $0 for DIY.' : 'Use a quote if you have one.'}><NumInput prefix="$" value={p.labor} onChange={(labor) => set({ labor })} placeholder="Needs estimate" /></Field>
@@ -96,7 +96,8 @@ export function ProjectPage({ id }: { id: string }) {
       </section>
 
       <section className="card">
-        <h2>Colors and style</h2>
+        <IconTitle icon="inspire">Colors and style</IconTitle>
+        <a className="btn" href={`#/preview/project/${id}`}><Icon name="preview" />Preview in a room</a>
         <SwatchPicker colors={p.colors} onChange={(colors) => set({ colors })} />
         <Field label="Design style"><StyleSelect value={p.style} onChange={(style) => set({ style })} /></Field>
       </section>
@@ -190,7 +191,7 @@ function Photos({ projectId }: { projectId: string }) {
   }
   return (
     <section className="card">
-      <h2>Photos</h2>
+      <IconTitle icon="camera">Photos</IconTitle>
       {!photos.length && <p className="note">Add "before" shots, inspiration or product labels. Photos stay in this browser.</p>}
       <div className="photos">{photos.map((ph) => <PhotoCard key={ph.id} ph={ph} />)}</div>
       <label className="btn file">{busy ? 'Adding…' : 'Add photos'}<input type="file" accept="image/*" multiple disabled={busy} onChange={(e) => { const i = e.target; if (i.files?.length) void add(i.files).finally(() => { i.value = '' }) }} /></label>

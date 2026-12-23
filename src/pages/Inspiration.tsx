@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react'
+import { dress, ROOMS } from '../data/rooms'
 import { roomOf } from '../data/templates'
 import { money } from '../lib/format'
 import { go } from '../lib/router'
 import { store, useStore } from '../store/store'
-import type { ColorItem, LibraryItem, Project, StyleItem, Swatch, TemplateItem } from '../types'
+import type { ColorItem, LibraryItem, Project, Room, StyleItem, Swatch, TemplateItem } from '../types'
 import { Modal, toast } from '../ui/feedback'
 import { useLibrary } from '../ui/library'
 import { AreaSelect, deleteRec, Empty, Field, Icon, NumInput, Select } from '../ui/parts'
+import { RoomScene } from '../ui/scene'
 import { Chips } from '../ui/swatches'
 
 const TABS = [['colors', 'Colors'], ['styles', 'Styles'], ['templates', 'Templates'], ['inspire', 'Inspire Me']] as const
@@ -56,7 +58,7 @@ export function Inspiration({ tab: raw }: { tab?: string }) {
 
   return (
     <>
-      <div className="head"><h1>Inspiration</h1>{tab !== 'inspire' && <button className="btn" onClick={() => setForm({})}>Add my own {TYPE[tab]}</button>}</div>
+      <div className="head"><h1>Inspiration</h1><div className="actions"><a className="btn" href="#/preview"><Icon name="preview" />Preview a room</a>{tab !== 'inspire' && <button className="btn" onClick={() => setForm({})}>Add my own {TYPE[tab]}</button>}</div></div>
       <nav className="seg" aria-label="Library">{TABS.map(([t, l]) => <a key={t} href={`#/inspiration/${t}`} aria-current={t === tab ? 'page' : undefined} onClick={() => setGroup('')}>{l}</a>)}</nav>
       {tab === 'inspire' ? <InspireMe /> : (
         <>
@@ -66,7 +68,7 @@ export function Inspiration({ tab: raw }: { tab?: string }) {
             <button className="btn" aria-pressed={favOnly} onClick={() => setFav(!favOnly)}><Icon name="star" fill={favOnly} />Favorites</button>
           </div>
           {target && <div className="target"><label>Add to: <Select label="Project to add to" value={target.id} options={projects.map((p): [string, string] => [p.id, p.name])} onChange={(v) => { setTarget(v); localStorage.setItem('target', v) }} /></label></div>}
-          {!count && <Empty title={favOnly ? 'No favorites here yet' : 'Nothing found'}><p>{favOnly ? 'Tap the star on anything you like.' : 'Try a different word or filter.'}</p></Empty>}
+          {!count && <Empty icon={favOnly ? 'star' : 'search'} title={favOnly ? 'No favorites here yet' : 'Nothing found'}><p>{favOnly ? 'Tap the star on anything you like.' : 'Try a different word or filter.'}</p></Empty>}
         </>
       )}
       {tab === 'colors' && (
@@ -87,10 +89,11 @@ export function Inspiration({ tab: raw }: { tab?: string }) {
         <article className="card stack" key={x.id}>
           <header><h3>{x.name}</h3>{tools(x)}</header>
           <StyleBody x={x} />
-          <div className="actions"><button className="btn" onClick={need((p) => setStyle(p, x.name))}>Use in project</button>{x.palette.length > 0 && <button className="btn" onClick={need((p) => addColors(p, x.palette))}>Add palette</button>}</div>
+          <div className="actions"><a className="btn" href={`#/preview/style/${x.id}`}>Preview</a><button className="btn" onClick={need((p) => setStyle(p, x.name))}>Use in project</button>{x.palette.length > 0 && <button className="btn" onClick={need((p) => addColors(p, x.palette))}>Add palette</button>}</div>
         </article>))}</div>}
       {tab === 'templates' && <div className="grid">{templates.map((t) => (
         <article className="card stack" key={t.id}>
+          {t.rooms[0] && <div className="art short"><RoomScene room={t.rooms[0]} fill /></div>}
           <header><h3>{t.name}</h3>{tools(t)}</header>
           <TemplateBody t={t} />
           <div className="actions"><button className="btn primary" onClick={() => startProject(t)}>Start project</button><button className="btn" onClick={need((p) => { const ids = store.addTemplateTo(t, p.id); toast(`Added tasks and materials to ${p.name}`, () => store.setDeleted(ids, true)) })}>Add to project</button></div>
@@ -114,8 +117,9 @@ function Tools({ x, fav, own, onEdit }: { x: LibraryItem; fav: boolean; own: boo
     </div>
   )
 }
-const StyleBody = ({ x }: { x: StyleItem }) => (
+const StyleBody = ({ x, room = 'living' }: { x: StyleItem; room?: Room }) => (
   <>
+    {x.palette.length > 0 && <div className="art"><RoomScene room={room} parts={dress(room, x.palette)} label={`${ROOMS[room].name} in ${x.name} colors`} /></div>}
     <p>{x.description}</p>
     <div className="palette">{x.palette.map((c) => <i key={c.name} style={{ background: c.hex }} title={c.name} />)}</div>
     <Chips colors={x.palette} />
@@ -162,7 +166,7 @@ function InspireMe() {
           <h2>{got.t.name}, {got.s.name} style</h2>
           <TemplateBody t={got.t} />
           {budget != null && got.t.high > budget && <p className="note">This can start within {money(budget)}, but bigger versions cost more.</p>}
-          <StyleBody x={got.s} />
+          <StyleBody x={got.s} room={got.t.rooms[0]} />
           <div className="actions">
             <button className="btn primary" onClick={() => {
               const p = store.addFromTemplate(got.t, got.areaId, { style: got.s.name, colors: got.colors, targetBudget: budget })

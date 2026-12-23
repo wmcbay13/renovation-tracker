@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { store, useStore } from '../store/store'
 import { STATUSES, type Status } from '../types'
 import { Modal, promptBox } from '../ui/feedback'
-import { AddBox, Empty, ItemMenu } from '../ui/parts'
+import { AddBox, Empty, Icon, ItemMenu, roomIcon } from '../ui/parts'
 import { FilterBar, matches, NewProject, NO_FILTERS, ProjectCard, sortProjects, type Filters } from '../ui/project'
 
 export function Projects({ status }: { status?: string }) {
@@ -19,14 +19,14 @@ export function Projects({ status }: { status?: string }) {
       {dlg === 'areas' && (
         <section className="card">
           <div className="head"><h2>Areas</h2><button className="btn small" onClick={() => setDlg(null)}>Done</button></div>
-          <ul className="rows">{areas.map((a) => <li key={a.id}><span className="grow">{a.name}</span>
+          <ul className="rows">{areas.map((a) => <li key={a.id}><span className="badge"><Icon name={roomIcon(a.name)} /></span><span className="grow">{a.name}</span>
             <ItemMenu rec={a} siblings={areas} extra={[['Rename', async () => { const name = await promptBox('Rename area', a.name); if (name) store.patch(a, { name }) }]]} /></li>)}</ul>
           <AddBox label="New area name" onAdd={(name) => store.add('areas', { name })} />
         </section>
       )}
       <div className="seg" role="group" aria-label="View">{(['cards', 'board'] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v === 'cards' ? 'Cards' : 'Status board'}</button>)}</div>
       <FilterBar f={f} set={setF} />
-      {!shown.length && <Empty title={all.length ? 'Nothing matches these filters' : 'No projects yet'}><p>{all.length ? 'Try clearing a filter.' : 'Create one, or start from a template with tasks and materials filled in.'}</p></Empty>}
+      {!shown.length && <Empty icon="projects" title={all.length ? 'Nothing matches these filters' : 'No projects yet'}><p>{all.length ? 'Try clearing a filter.' : 'Create one, or start from a template with tasks and materials filled in.'}</p></Empty>}
       {view === 'cards' ? (
         <div className="grid">{shown.map((p) => <ProjectCard key={p.id} p={p} siblings={shown.filter((x) => x.pinned === p.pinned)} />)}</div>
       ) : shown.length > 0 && (

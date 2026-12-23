@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { COLORS } from '../../src/data/colors'
+import { dress, FINISHES, ROOMS, shuffleLook, startLook } from '../../src/data/rooms'
 import { STYLES } from '../../src/data/styles'
 import { AREA_NAMES, roomOf, STARTERS, TEMPLATES } from '../../src/data/templates'
 import { importCopy, importReplace, makeBackup, readBackup } from '../../src/lib/backup'
@@ -10,6 +11,7 @@ import { proFlags } from '../../src/lib/flags'
 import { safeUrl } from '../../src/lib/format'
 import { LocalRepo } from '../../src/store/repo'
 import { newProject, Store } from '../../src/store/store'
+import { SLOTS, type Room } from '../../src/types'
 
 let n = 0
 let s: Store
@@ -181,3 +183,37 @@ describe('backup', () => {
 })
 
 it('leaves labor and measurements unset on new projects', () => expect(newProject('x')).toMatchObject({ labor: null, contingency: 15 }))
+
+describe('preview looks', () => {
+  const rooms = Object.keys(ROOMS) as Room[]
+  it('gives every room valid starting parts and finishes', () => {
+    for (const r of rooms) for (const k of SLOTS) {
+      const spec = ROOMS[r].slots[k]
+      expect(spec.start.hex, `${r} ${k}`).toMatch(/^#[0-9A-F]{6}$/)
+      for (const f of spec.finishes) expect(FINISHES[f], f).toBeTruthy()
+    }
+  })
+  it('dresses any room in any style palette', () => {
+    for (const r of rooms) for (const st of STYLES) {
+      const used = SLOTS.map((k) => dress(r, st.palette)[k].hex)
+      expect(st.palette.filter((c) => used.includes(c.hex)).length).toBeGreaterThanOrEqual(3)
+    }
+    expect(dress('bath', [])).toEqual(startLook('bath'))
+  })
+  it('shuffles only what is unlocked, with allowed finishes', () => {
+    const now = startLook('kitchen')
+    for (let i = 0; i < 50; i++) {
+      const next = shuffleLook('kitchen', now, new Set(['wall', 'floor']))
+      expect([next.wall, next.floor]).toEqual([now.wall, now.floor])
+      for (const k of SLOTS) expect(ROOMS.kitchen.slots[k].finishes).toContain(next[k].finish)
+    }
+  })
+  it('backs up saved looks and refuses broken ones', async () => {
+    const look = s.add('looks', { name: 'Calm', room: 'bed', parts: startLook('bed') })
+    await s.flush()
+    expect(readBackup(await makeBackup(s)).records.find((r) => r.id === look.id)).toMatchObject({ name: 'Calm', room: 'bed' })
+    s.patch(look, { parts: {} as never })
+    const bad = await makeBackup(s)
+    expect(() => readBackup(bad)).toThrow(/cannot read/)
+  })
+})

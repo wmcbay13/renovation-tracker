@@ -4,7 +4,8 @@ import { download } from '../lib/csv'
 import { plural, timeLabel, today } from '../lib/format'
 import { KEEP_DELETED_DAYS, store, useStore } from '../store/store'
 import { confirmBox, Modal, toast } from '../ui/feedback'
-import { deleteRec, Field, recName } from '../ui/parts'
+import { setTheme, useTheme, type ThemeChoice } from '../lib/theme'
+import { deleteRec, Field, IconTitle, recName } from '../ui/parts'
 
 export async function exportBackup() {
   await store.flush()
@@ -20,6 +21,7 @@ export async function exportBackup() {
 export function Settings() {
   const s = useStore()
   const [b, setB] = useState<Backup | null>(null)
+  const { choice } = useTheme()
   const [kept, setKept] = useState<boolean | null>(null)
   useEffect(() => { void navigator.storage?.persisted?.().then(setKept) }, [])
   const all = [...s.state.recs.values()].filter((r) => r.kind !== 'favorites')
@@ -29,7 +31,7 @@ export function Settings() {
     const parent = 'projectId' in r && r.kind !== 'ideas' ? s.state.recs.get(r.projectId) : r.kind === 'listItems' ? s.state.recs.get(r.listId) : undefined
     return parent && 'name' in parent ? ` in ${parent.name}` : ''
   }
-  const label = { areas: 'Area', projects: 'Project', tasks: 'Task', materials: 'Material', photos: 'Photo', ideas: 'Idea', lists: 'List', listItems: 'List item', library: 'Library item', favorites: '' }
+  const label = { areas: 'Area', projects: 'Project', tasks: 'Task', materials: 'Material', photos: 'Photo', ideas: 'Idea', lists: 'List', listItems: 'List item', library: 'Library item', favorites: '', looks: 'Saved look' }
   const run = async (f: () => Promise<unknown>, done: string) => {
     try { await f(); setB(null); toast(done) } catch { toast('Import failed. This browser may be out of space.') }
   }
@@ -38,7 +40,11 @@ export function Settings() {
       <h1>Settings</h1>
       <section className="card"><Field label="Home name"><input value={s.state.meta.homeName} maxLength={60} onChange={(e) => store.setMeta({ homeName: e.target.value })} /></Field></section>
       <section className="card">
-        <h2>Where your data lives</h2>
+        <IconTitle icon="moon">Appearance</IconTitle>
+        <div className="seg" role="group" aria-label="Appearance">{([['system', 'Match device'], ['light', 'Light'], ['dark', 'Dark']] as [ThemeChoice, string][]).map(([v, l]) => <button key={v} aria-pressed={choice === v} onClick={() => setTheme(v)}>{l}</button>)}</div>
+      </section>
+      <section className="card">
+        <IconTitle icon="save">Where your data lives</IconTitle>
         <p>Everything is saved automatically in this browser, on this device only. It isn't sent anywhere, and your other devices won't see it. Clearing browser data erases it, so download a backup now and then.</p>
         <p>To move to another device, download a backup here and import it there.</p>
         {kept !== null && <p className="note">{kept ? 'This browser has agreed to keep your data.' : 'This browser may clear data from sites you rarely visit. Adding the app to your home screen helps.'}</p>}
@@ -54,16 +60,16 @@ export function Settings() {
         </div>
       </section>
       <section className="card">
-        <h2>Sharing</h2>
+        <IconTitle icon="share">Sharing</IconTitle>
         <p>Sign-in, invites and syncing between devices aren't part of this version. For now you can send someone a printout, a CSV or a backup file.</p>
       </section>
       <section className="card">
-        <h2>Archive</h2>
+        <IconTitle icon="archive">Archive</IconTitle>
         {!archived.length && <p className="note">Nothing archived. Archiving hides something without deleting it.</p>}
         <ul className="rows">{archived.map((r) => <li key={r.id}><span className="grow">{recName(r)}<small>{label[r.kind]}{where(r)}</small></span><button className="btn small" onClick={() => store.patch(r, { archived: false })}>Restore</button><button className="btn small" onClick={() => void deleteRec(r)}>Delete</button></li>)}</ul>
       </section>
       <section className="card">
-        <h2>Recently deleted</h2>
+        <IconTitle icon="trash">Recently deleted</IconTitle>
         {!deleted.length ? <p className="note">Nothing here. Deleted items are kept for {KEEP_DELETED_DAYS} days.</p> : <p className="note">Kept for {KEEP_DELETED_DAYS} days, then removed for good. Not included in backups.</p>}
         <ul className="rows">{deleted.map((r) => <li key={r.id}><span className="grow">{recName(r)}<small>{label[r.kind]}{where(r)}</small></span><button className="btn small" onClick={() => store.setDeleted([r.id], false)}>Restore</button></li>)}</ul>
       </section>
