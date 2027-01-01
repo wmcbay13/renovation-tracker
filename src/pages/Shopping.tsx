@@ -20,7 +20,7 @@ export function Shopping() {
   const ids = [...new Set(rows.map((r) => r.projectId))]
   return (
     <>
-      <div className="head"><h1>Shopping list</h1><div className="actions"><a className="btn" href="#/print/shopping">Print</a><button className="btn" onClick={() => downloadCsv('shopping-list.csv', shoppingCsv(rows))}>CSV</button></div></div>
+      <div className="head"><h1>Shopping list</h1><div className="actions"><a className="btn" href={'#/print/shopping' + (area ? '/' + area : '')}>Print</a><button className="btn" onClick={() => downloadCsv('shopping-list.csv', shoppingCsv(rows))}>CSV</button></div></div>
       <div className="filters"><AllAreas value={area} onChange={setArea} /></div>
       {rows.length ? <p><b>{plural(rows.length, 'item')}</b>, about <b>{money(total)}</b>{missing > 0 && <> plus <span className="tag warn">{plural(missing, 'item')} need estimates</span></>}</p>
         : <Empty icon="shopping" title="Nothing to buy"><p>Materials you add to projects show up here until you check them off.</p><a className="btn" href="#/projects">Go to projects</a></Empty>}

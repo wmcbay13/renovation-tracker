@@ -34,6 +34,23 @@ export function estimate(p: Pick<Project, 'labor' | 'contingency' | 'mode'>, mat
   }
 }
 
+export interface Spending {
+  spent: number
+  /** True when `spent` is the estimated cost of checked-off materials, because no actual figure was entered. */
+  fromPurchases: boolean
+  /** The most they want to spend, or a complete estimate if they haven't said. Null when neither exists. */
+  limit: number | null
+  level: 'ok' | 'near' | 'over'
+}
+/** Money out so far against the limit. "Near" starts at 80%. */
+export function spending(p: Pick<Project, 'labor' | 'contingency' | 'mode' | 'actual' | 'targetBudget'>, mats: Pick<Material, 'qty' | 'unitCost' | 'purchased'>[]): Spending {
+  const e = estimate(p, mats)
+  const limit = p.targetBudget ?? (e.state === 'full' ? e.total : null)
+  const spent = p.actual ?? cents(mats.reduce((a, m) => a + (m.purchased ? (lineTotal(m) ?? 0) : 0), 0))
+  const level = limit == null || spent === 0 ? 'ok' : spent > limit ? 'over' : spent >= limit * 0.8 ? 'near' : 'ok'
+  return { spent, fromPurchases: p.actual == null && spent > 0, limit, level }
+}
+
 /** Quantity from measurements, or null when a needed measurement is missing. */
 export function sizedQty(s: Sizing, i: Pick<Intake, 'lengthFt' | 'widthFt' | 'heightFt'>): number | null {
   if (!i.lengthFt || !i.widthFt) return null

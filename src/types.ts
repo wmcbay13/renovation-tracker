@@ -83,6 +83,8 @@ export interface Photo extends Base {
   kind: 'photos'
   projectId: string
   caption: string
+  /** Its side of the before-and-after slider. Missing on photos saved before the slider existed. */
+  stage?: '' | 'before' | 'after'
 }
 export interface Idea extends Base {
   kind: 'ideas'

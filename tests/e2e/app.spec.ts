@@ -188,6 +188,12 @@ test('two tabs stay in step instead of overwriting', async ({ page, context }) =
   await two.getByLabel('Description').fill('from tab two')
   await expect(page.getByLabel('Description')).toHaveValue('from tab two')
   await expect(page.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('from tab one')
+  await at(page, '/settings')
+  await page.getByLabel('Home name').fill('Lake House')
+  await two.getByLabel('Description').fill('edited after the rename')
+  await expect(page.getByLabel('Home name')).toHaveValue('Lake House')
+  await two.reload()
+  await expect(two.getByText('Lake House').filter({ visible: true }).first()).toBeVisible()
 })
 
 test('manage areas and lists', async ({ page }) => {
@@ -207,9 +213,8 @@ test('manage areas and lists', async ({ page }) => {
 })
 
 test('works offline after the first visit', async ({ page, context }) => {
+  // No online reload first: that would fill the cache and hide a first-visit failure.
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
-  await page.reload()
-  await expect(page.getByRole('heading', { name: 'Pinned', exact: true })).toBeVisible()
   await context.setOffline(true)
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Pinned', exact: true })).toBeVisible()
@@ -335,4 +340,123 @@ test('preview: send a look to a project and undo it', async ({ page }) => {
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByRole('button', { name: 'Remove Deep Harbor' })).toHaveCount(0)
   await expect(page.locator('.material').filter({ hasText: 'Vanity top' })).toHaveCount(0)
+})
+
+test('printing the shopping list keeps the area filter', async ({ page }) => {
+  await at(page, '/shopping')
+  await page.getByLabel('Filter by area').selectOption('Garage')
+  await page.getByRole('link', { name: 'Print' }).click()
+  await expect(page.getByRole('heading', { name: 'Shopping list: Garage' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Garage Organization and Upgrade' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Downstairs Bathroom Refresh' })).toHaveCount(0)
+})
+
+test('dashboard asks for an estimate instead of showing $0', async ({ page }) => {
+  await at(page, '/projects')
+  await page.getByRole('button', { name: 'New project' }).click()
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Fence')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByLabel('Actual spent').fill('120')
+  await at(page, '/')
+  const row = page.locator('.bars li').filter({ hasText: 'Fence' })
+  await expect(row).toContainText('$120')
+  await expect(row).toContainText('Needs estimate')
+  await expect(row).not.toContainText('$0')
+})
+
+test('a list item follows its idea into the project', async ({ page }) => {
+  await at(page, '/ideas')
+  await page.getByPlaceholder('New idea').fill('Reading nook')
+  await page.getByRole('button', { name: 'Add idea' }).click()
+  await at(page, '/ideas/lists')
+  await page.getByLabel('Link a project or idea to Someday').selectOption({ label: 'Idea: Reading nook' })
+  await expect(page.getByRole('link', { name: 'Reading nook' })).toHaveAttribute('href', '#/ideas')
+  await at(page, '/ideas')
+  await page.getByRole('button', { name: 'Make it a project' }).click()
+  await page.getByLabel('Project name').fill('Window seat')
+  await at(page, '/ideas/lists')
+  await page.getByRole('link', { name: 'Window seat' }).click()
+  await expect(page.getByLabel('Project name')).toHaveValue('Window seat')
+})
+
+test('preview: undo steps back through custom colors', async ({ page }) => {
+  await at(page, '/preview')
+  const part = page.getByTestId('part')
+  const undo = page.getByRole('button', { name: 'Undo', exact: true })
+  const custom = page.getByLabel('Any other color')
+  const start = await part.innerText()
+  await custom.fill('#123456')
+  await expect(part).toContainText('#123456')
+  await undo.click()
+  await expect(part).toHaveText(start)
+  await page.getByRole('button', { name: 'Lagoon Teal', exact: true }).click()
+  // Several colors in one go, as when dragging in the picker, are one step.
+  await custom.fill('#111111')
+  await custom.fill('#222222')
+  await undo.click()
+  await expect(part).toContainText('Lagoon Teal')
+})
+
+test('before and after slider', async ({ page }, info) => {
+  await openBath(page)
+  const add = page.getByLabel('Add photos')
+  const photo = async (color: string) => Buffer.from(await page.evaluate((c) => {
+    const el = document.createElement('canvas')
+    el.width = 400; el.height = 300
+    const x = el.getContext('2d')!
+    x.fillStyle = c; x.fillRect(0, 0, 400, 300)
+    return el.toDataURL('image/png').split(',')[1]
+  }, color), 'base64')
+  await add.setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: await photo('#8a7a66') }, { name: 'b.png', mimeType: 'image/png', buffer: await photo('#7fb0a8') }])
+  const cards = page.locator('figure')
+  await expect(cards).toHaveCount(2)
+  await cards.nth(0).getByRole('button', { name: 'Before' }).click()
+  await expect(page.getByText('Now mark an "After" photo')).toBeVisible()
+  await cards.nth(1).getByRole('button', { name: 'After' }).click()
+  const slider = page.getByRole('slider', { name: 'Before and after divider' })
+  await expect(slider).toHaveValue('50')
+  await slider.press('ArrowRight')
+  await expect(slider).toHaveValue('51')
+  const frame = page.getByTestId('compare')
+  await frame.scrollIntoViewIfNeeded()
+  const box = (await frame.boundingBox())!
+  const y = box.y + box.height / 3
+  await page.mouse.move(box.x + box.width / 2, y)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.2, y, { steps: 4 })
+  await page.mouse.up()
+  await expect(slider).toHaveValue('20')
+  await page.mouse.move(box.x + box.width * 0.8, y)
+  await expect(slider).toHaveValue('20')
+  await noSideScroll(page)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${info.project.name}-compare.png` })
+  await page.reload()
+  await expect(frame).toBeVisible()
+  // One photo per side: marking the second "Before" leaves no "After".
+  await cards.nth(1).getByRole('button', { name: 'Before' }).click()
+  await expect(cards.nth(0).getByRole('button', { name: 'Before' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(frame).toHaveCount(0)
+})
+
+test('budget bar on cards warns near and over the limit', async ({ page }, info) => {
+  const card = page.locator('.project').filter({ hasText: 'Downstairs Bathroom Refresh' })
+  const bar = card.getByRole('progressbar', { name: 'Budget spent' })
+  await expect(card).toContainText('No spending limit set')
+  const spend = async (amount: string) => {
+    await openBath(page)
+    await page.getByLabel('Most I want to spend').fill('1000')
+    await page.getByLabel('Actual spent').fill(amount)
+    await at(page, '/')
+  }
+  await spend('500')
+  await expect(card).toContainText('$500 of $1,000 limit spent')
+  await expect(bar).toHaveAttribute('aria-valuenow', '50')
+  await expect(card.locator('.spend')).toHaveClass('spend ok')
+  await spend('850')
+  await expect(card).toContainText('Close to the limit')
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${info.project.name}-near.png`, fullPage: true })
+  await spend('1200')
+  await expect(card).toContainText('Over by $200')
+  await expect(bar).toHaveAttribute('aria-valuenow', '100')
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${info.project.name}-over.png`, fullPage: true })
 })

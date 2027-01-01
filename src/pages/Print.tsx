@@ -13,9 +13,9 @@ const Head = () => <thead><tr><th /><th>Item</th><th>Quantity</th><th>Unit cost<
 export function Print({ what, id }: { what: string; id?: string }) {
   const s = useStore()
   if (what === 'shopping') {
-    const rows = shoppingRows()
+    const rows = shoppingRows(id)
     return (
-      <div className="sheet"><Bar back="#/shopping" /><h1>Shopping list</h1><p>{dateLabel(today())}</p>
+      <div className="sheet"><Bar back="#/shopping" /><h1>Shopping list{id && `: ${s.areaName(id)}`}</h1><p>{dateLabel(today())}</p>
         {[...new Set(rows.map((r) => r.projectId))].map((pid) => { const mine = rows.filter((r) => r.projectId === pid); return <section key={pid}><h2>{mine[0].project}</h2><table><Head /><tbody>{mine.map((r) => <Row key={r.m.id} m={r.m} />)}</tbody></table></section> })}
         <p><b>Total: {money(rows.reduce((a, r) => a + (lineTotal(r.m) ?? 0), 0))}</b>, not counting items that need estimates. Rough prices, not quotes.</p>
       </div>

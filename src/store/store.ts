@@ -24,15 +24,21 @@ export class Store {
   state: State = { recs: new Map(), meta: freshMeta(), saveError: null }
   private subs = new Set<() => void>()
   private pending: Promise<unknown> = Promise.resolve()
+  /** Records (and photo bytes) whose save failed. Retried after every later save, so the warning only clears once they're safe. */
+  private unsaved = new Map<string, Blob | undefined>()
+  /** Meta changes other tabs haven't been told about yet. */
+  private unsentMeta: Partial<Meta> = {}
+  /** Changes collected by `together`, waiting to be saved as one. */
+  private held: { recs: Map<string, Rec>; blobs: Map<string, Blob>; meta: Partial<Meta> } | null = null
   /** `channel` links tabs that share the same storage. */
   constructor(public repo: Repo, private channel: BroadcastChannel | null = null) {
     if (channel)
-      channel.onmessage = (e: MessageEvent<Rec[] | 'reload'>) => {
+      channel.onmessage = (e: MessageEvent<{ recs: Rec[]; meta: Partial<Meta> } | 'reload'>) => {
         if (e.data === 'reload') return location.reload()
         // Another tab saved; take its newer records so this tab doesn't later overwrite them.
         const recs = new Map(this.state.recs)
-        for (const r of e.data) if ((recs.get(r.id)?.v ?? 0) <= r.v) recs.set(r.id, r)
-        this.set({ recs })
+        for (const r of e.data.recs) if ((recs.get(r.id)?.v ?? 0) <= r.v) recs.set(r.id, r)
+        this.set({ recs, meta: { ...this.state.meta, ...e.data.meta } })
       }
   }
   subscribe = (cb: () => void) => {
@@ -57,11 +63,14 @@ export class Store {
     if (!this.state.meta.seeded) await this.seed()
   }
   private async seed() {
-    const areas = AREA_NAMES.map((name) => this.add('areas', { name }))
-    for (const s of STARTERS)
-      this.addFromTemplate(s, areas.find((a) => a.name === s.area)!.id, { name: s.name, priority: 'High', pinned: true })
-    for (const name of ['Someday', 'Weekend Jobs']) this.add('lists', { name })
-    this.setMeta({ seeded: true, lastEdit: null })
+    // One save, so closing the tab partway can't leave half the starter data or add it twice.
+    this.together(() => {
+      const areas = AREA_NAMES.map((name) => this.add('areas', { name }))
+      for (const s of STARTERS)
+        this.addFromTemplate(s, areas.find((a) => a.name === s.area)!.id, { name: s.name, priority: 'High', pinned: true })
+      for (const name of ['Someday', 'Weekend Jobs']) this.add('lists', { name })
+      this.setMeta({ seeded: true, lastEdit: null })
+    })
     await this.flush()
   }
 
@@ -84,28 +93,67 @@ export class Store {
   private commit(changed: Rec[], blobs?: Map<string, Blob>, meta: Partial<Meta> = {}) {
     const recs = new Map(this.state.recs)
     for (const r of changed) recs.set(r.id, r)
-    this.set({ recs, meta: { ...this.state.meta, lastEdit: Date.now(), ...meta } })
-    this.persist(changed, blobs)
+    const patch = { lastEdit: Date.now(), ...meta }
+    this.set({ recs, meta: { ...this.state.meta, ...patch } })
+    this.persist(changed, patch, blobs)
   }
-  private persist(changed: Rec[], blobs?: Map<string, Blob>) {
+  /** Saves every change made inside `fn` (which can't be async) in one transaction. */
+  together<T>(fn: () => T): T {
+    if (this.held) return fn()
+    const held = (this.held = { recs: new Map<string, Rec>(), blobs: new Map<string, Blob>(), meta: {} as Partial<Meta> })
+    try {
+      return fn()
+    } finally {
+      this.held = null
+      this.persist([...held.recs.values()], held.meta, held.blobs)
+    }
+  }
+  private persist(changed: Rec[], patch: Partial<Meta>, blobs = new Map<string, Blob>()) {
+    if (this.held) {
+      for (const r of changed) this.held.recs.set(r.id, r)
+      for (const [id, b] of blobs) this.held.blobs.set(id, b)
+      Object.assign(this.held.meta, patch)
+      return
+    }
     const meta = this.state.meta
+    let error: unknown = null
+    const save = async (recs: Rec[], bytes: Map<string, Blob>) => {
+      try {
+        await this.repo.save(recs, meta, bytes)
+      } catch (e) {
+        error = e
+        for (const r of recs) this.unsaved.set(r.id, bytes.get(r.id) ?? this.unsaved.get(r.id))
+        return
+      }
+      // A photo's record alone isn't enough; it stays unsaved until its bytes are written too.
+      for (const r of recs) if (!this.unsaved.get(r.id) || bytes.has(r.id)) this.unsaved.delete(r.id)
+      this.channel?.postMessage({ recs, meta: this.unsentMeta })
+      this.unsentMeta = {}
+    }
     // Chained so saves land in the order they were made, even when one carries a photo.
-    this.pending = this.pending.then(() => this.repo.save(changed, meta, blobs)).then(
-      () => {
-        if (this.state.saveError) this.set({ saveError: null })
-        if (changed.length) this.channel?.postMessage(changed)
-      },
-      (e: unknown) => {
-        const full = e instanceof DOMException && e.name === 'QuotaExceededError'
-        this.set({ saveError: full ? 'This browser is out of storage space.' : 'This browser refused to save.' })
-      },
-    )
+    this.pending = this.pending.then(async () => {
+      Object.assign(this.unsentMeta, patch)
+      const earlier = [...this.unsaved.keys()]
+      await save(changed, blobs)
+      // One at a time, so a photo that still doesn't fit can't block the rest.
+      for (const id of earlier) {
+        const r = this.state.recs.get(id)
+        const blob = this.unsaved.get(id)
+        // Deleting a photo that won't fit settles the warning. Its bytes stay here in case of Undo.
+        if (r && this.unsaved.has(id) && !(blob && r.deletedAt)) await save([r], new Map(blob && [[id, blob]]))
+      }
+      const full = error instanceof DOMException && error.name === 'QuotaExceededError'
+      const saveError = !error ? null : full ? 'This browser is out of storage space.' : 'This browser refused to save.'
+      if (saveError !== this.state.saveError) this.set({ saveError })
+    })
   }
+  /** A photo's bytes, including one that hasn't reached the disk yet. */
+  getBlob = async (id: string) => this.unsaved.get(id) ?? this.repo.getBlob(id)
   /** Resolves once the latest edit is on disk. */
   flush = () => this.pending
   setMeta(m: Partial<Meta>) {
     this.set({ meta: { ...this.state.meta, ...m } })
-    this.persist([])
+    this.persist([], m)
   }
 
   private make<K extends Kind>(kind: K, data: Data<K>, order: number): RecOf<K> {
@@ -159,7 +207,7 @@ export class Store {
       for (const t of this.tasksOf(rec.id)) copy(t, { projectId: top.id, done: false }, t.order)
       for (const m of this.materialsOf(rec.id)) copy(m, { projectId: top.id, purchased: false }, m.order)
       for (const p of this.photosOf(rec.id)) {
-        const b = await this.repo.getBlob(p.id)
+        const b = await this.getBlob(p.id)
         if (b) blobs.set(copy(p, { projectId: top.id }, p.order).id, b)
       }
     }
@@ -185,9 +233,11 @@ export class Store {
     return recs.map((r) => r.id)
   }
   addFromTemplate(t: TemplateItem, areaId: string | null, extra: Partial<Data<'projects'>> = {}): Project {
-    const p = this.add('projects', newProject(t.name, { areaId, description: t.description, rangeLow: t.low, rangeHigh: t.high, ...extra }))
-    this.addTemplateTo(t, p.id)
-    return p
+    return this.together(() => {
+      const p = this.add('projects', newProject(t.name, { areaId, description: t.description, rangeLow: t.low, rangeHigh: t.high, ...extra }))
+      this.addTemplateTo(t, p.id)
+      return p
+    })
   }
   convertIdea(idea: Idea): Project {
     const p = this.make('projects', newProject(idea.name, { areaId: idea.areaId, notes: idea.notes, colors: idea.colors, style: idea.style }), this.nextOrder('projects'))
@@ -216,7 +266,9 @@ export class Store {
   async replaceAll(records: Rec[], meta: Meta, blobs: Map<string, Blob>) {
     await this.flush()
     await this.repo.replaceAll(records, meta, blobs)
-    this.set({ recs: new Map(records.map((r) => [r.id, r])), meta })
+    this.unsaved.clear()
+    this.unsentMeta = {}
+    this.set({ recs: new Map(records.map((r) => [r.id, r])), meta, saveError: null })
     this.channel?.postMessage('reload')
   }
   async addCopies(records: Rec[], blobs: Map<string, Blob>) {

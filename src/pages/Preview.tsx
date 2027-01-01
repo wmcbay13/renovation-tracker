@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { COLORS } from '../data/colors'
 import { dress, FINISHES, lightness, METALS, ROOMS, shuffleLook, startLook } from '../data/rooms'
 import { STYLES } from '../data/styles'
@@ -55,7 +55,10 @@ export function Preview({ from, id }: { from?: string; id?: string }) {
   const looks = s.list('looks')
   const spec = ROOMS[now.room].slots
   const part = now.parts[slot]
+  /** The part whose custom color is being picked. Dragging in the picker fires constantly but should be one Undo step. */
+  const picking = useRef<Slot | null>(null)
   const change = (next: Draft) => {
+    picking.current = null
     setPast([...past.slice(-29), now])
     setNow(next)
   }
@@ -69,9 +72,11 @@ export function Preview({ from, id }: { from?: string; id?: string }) {
     const have = new Set(store.materialsOf(p.id).map((m) => m.item))
     const items = SLOTS.filter((k) => k !== 'metal' && !['paint', 'fabric'].includes(now.parts[k].finish)).map((k) => `${spec[k].label}: ${describe(now.parts[k])}`).filter((i) => !have.has(i))
     if (!colors.length && !items.length) return toast(`${p.name} already has all of this`)
-    if (colors.length) store.patch(cur, { colors: [...cur.colors, ...colors] })
-    const made = items.map((item) => store.add('materials', { projectId: p.id, item, qty: null, unit: 'sq ft', unitCost: null, store: '', purchased: false, sizing: null, qtyAuto: false }).id)
-    toast(`Added colors and finishes to ${p.name}`, () => { store.patch(cur, { colors: cur.colors }); if (made.length) store.setDeleted(made, true) })
+    const made = store.together(() => {
+      if (colors.length) store.patch(cur, { colors: [...cur.colors, ...colors] })
+      return items.map((item) => store.add('materials', { projectId: p.id, item, qty: null, unit: 'sq ft', unitCost: null, store: '', purchased: false, sizing: null, qtyAuto: false }).id)
+    })
+    toast(`Added colors and finishes to ${p.name}`, () => store.together(() => { store.patch(cur, { colors: cur.colors }); if (made.length) store.setDeleted(made, true) }))
   }
   const save = async () => {
     const name = await promptBox('Name this look', `${ROOMS[now.room].name} ${looks.length + 1}`)
@@ -93,7 +98,7 @@ export function Preview({ from, id }: { from?: string; id?: string }) {
           <div className="art"><RoomScene room={now.room} parts={now.parts} picked={slot} onPick={setSlot} label={`${ROOMS[now.room].name} preview: ${SLOTS.map((k) => `${spec[k].label} in ${describe(now.parts[k])}`).join('; ')}`} /></div>
           <div className="actions">
             <button className="btn primary" onClick={() => change({ ...now, parts: shuffleLook(now.room, now.parts, locked) })}><Icon name="shuffle" />Shuffle</button>
-            <button className="btn" disabled={!past.length} onClick={() => { setNow(past.at(-1)!); setPast(past.slice(0, -1)) }}>Undo</button>
+            <button className="btn" disabled={!past.length} onClick={() => { picking.current = null; setNow(past.at(-1)!); setPast(past.slice(0, -1)) }}>Undo</button>
             <button className="btn" onClick={() => void save()}>Save look</button>
             {editing && <button className="btn" onClick={() => { store.patch(editing, now); toast(`Updated "${editing.name}"`, () => store.patch(editing, { room: editing.room, parts: editing.parts })) }}>Update "{editing.name}"</button>}
           </div>
@@ -114,7 +119,12 @@ export function Preview({ from, id }: { from?: string; id?: string }) {
               {natural && <button style={{ background: natural.hex }} aria-pressed={part.hex === natural.hex} aria-label={`${natural.name} (natural)`} title={`${natural.name} (natural)`} onClick={() => setPart(natural)} />}
               {swatches.map((c, i) => <button key={i} style={{ background: c.hex }} aria-pressed={part.hex === c.hex} aria-label={c.name} title={c.name} onClick={() => setPart({ name: c.name, hex: c.hex })} />)}
             </div>
-            <Field label="Any other color"><input type="color" value={part.hex.toLowerCase()} onChange={(e) => setNow({ ...now, parts: { ...now.parts, [slot]: { ...part, name: 'Custom color', hex: e.target.value.toUpperCase() } } })} /></Field>
+            <Field label="Any other color"><input type="color" value={part.hex.toLowerCase()} onBlur={() => { picking.current = null }} onChange={(e) => {
+              const next = { ...now, parts: { ...now.parts, [slot]: { ...part, name: 'Custom color', hex: e.target.value.toUpperCase() } } }
+              if (picking.current === slot) return setNow(next)
+              change(next)
+              picking.current = slot
+            }} /></Field>
             <GoesWith hex={part.hex} onPick={(c) => setPart(c)} />
           </section>
           {target && (

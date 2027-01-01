@@ -6,12 +6,12 @@ import { STYLES } from '../../src/data/styles'
 import { AREA_NAMES, roomOf, STARTERS, TEMPLATES } from '../../src/data/templates'
 import { importCopy, importReplace, makeBackup, readBackup } from '../../src/lib/backup'
 import { projectCsv, toCsv } from '../../src/lib/csv'
-import { estimate, sizedQty } from '../../src/lib/estimate'
+import { estimate, sizedQty, spending } from '../../src/lib/estimate'
 import { proFlags } from '../../src/lib/flags'
 import { safeUrl } from '../../src/lib/format'
 import { LocalRepo } from '../../src/store/repo'
 import { newProject, Store } from '../../src/store/store'
-import { SLOTS, type Room } from '../../src/types'
+import { SLOTS, type Meta, type Rec, type Room } from '../../src/types'
 
 let n = 0
 let s: Store
@@ -215,5 +215,162 @@ describe('preview looks', () => {
     s.patch(look, { parts: {} as never })
     const bad = await makeBackup(s)
     expect(() => readBackup(bad)).toThrow(/cannot read/)
+  })
+})
+
+describe('saving', () => {
+  /** A repo whose saves fail while `refuse` says so. */
+  class Flaky extends LocalRepo {
+    refuse: (records: Rec[], blobs?: Map<string, Blob>) => boolean = () => false
+    saves = 0
+    async save(records: Rec[], meta?: Meta, blobs?: Map<string, Blob>) {
+      this.saves++
+      if (this.refuse(records, blobs)) throw new DOMException('full', 'QuotaExceededError')
+      return super.save(records, meta, blobs)
+    }
+  }
+  const bytes = async (b: Blob | undefined) => b && [...new Uint8Array(await b.arrayBuffer())]
+  const pic = () => new Blob([new Uint8Array([7, 8, 9])], { type: 'image/jpeg' })
+
+  it('retries an edit that failed to save, along with the next one', async () => {
+    const repo = new Flaky(db)
+    const x = new Store(repo)
+    await x.init()
+    const [a, b] = x.list('projects')
+    repo.refuse = () => true
+    x.patch(a, { notes: 'nearly lost' })
+    await x.flush()
+    expect(x.state.saveError).toMatch(/out of storage/)
+    repo.refuse = () => false
+    x.patch(b, { notes: 'later' })
+    await x.flush()
+    expect(x.state.saveError).toBeNull()
+    expect((await open(db)).get('projects', a.id)!.notes).toBe('nearly lost')
+  })
+  it('keeps warning about a photo that does not fit, without blocking other edits', async () => {
+    const repo = new Flaky(db)
+    const x = new Store(repo)
+    await x.init()
+    const p = x.list('projects')[0]
+    repo.refuse = (_, blobs) => !!blobs?.size
+    const ph = x.add('photos', { projectId: p.id, caption: '' }, pic())
+    x.patch(p, { notes: 'small edit' })
+    x.patch(ph, { caption: 'Sink' })
+    await x.flush()
+    expect(x.state.saveError).toMatch(/out of storage/)
+    expect((await open(db)).get('projects', p.id)!.notes).toBe('small edit')
+    // The warning says to download a backup, so the backup has to hold the photo.
+    expect(await bytes(readBackup(await makeBackup(x)).blobs.get(ph.id))).toEqual([7, 8, 9])
+    repo.refuse = () => false
+    x.setMeta({ homeName: 'Lake House' })
+    await x.flush()
+    expect(x.state.saveError).toBeNull()
+    expect(await bytes(await new LocalRepo(db).getBlob(ph.id))).toEqual([7, 8, 9])
+  })
+  it('stops warning once a photo that does not fit is deleted', async () => {
+    const repo = new Flaky(db)
+    const x = new Store(repo)
+    await x.init()
+    repo.refuse = (_, blobs) => !!blobs?.size
+    const ph = x.add('photos', { projectId: x.list('projects')[0].id, caption: '' }, pic())
+    await x.flush()
+    expect(x.state.saveError).not.toBeNull()
+    x.setDeleted([ph.id], true)
+    await x.flush()
+    expect(x.state.saveError).toBeNull()
+  })
+  it('saves the starter data all at once, or starts over', async () => {
+    const repo = new Flaky('first' + db)
+    repo.refuse = () => repo.saves > 1
+    await new Store(repo).init()
+    const again = await open('first' + db)
+    expect([again.list('areas').length, again.list('projects').length, again.list('lists').length]).toEqual([13, 3, 2])
+    const never = new Flaky('never' + db)
+    never.refuse = () => true
+    await new Store(never).init()
+    expect((await open('never' + db)).list('areas')).toHaveLength(13)
+  })
+  it('saves a project from a template together with its contents', async () => {
+    const repo = new Flaky(db)
+    const x = new Store(repo)
+    await x.init()
+    repo.saves = 0
+    const p = x.addFromTemplate(TEMPLATES[0], null)
+    await x.flush()
+    expect(repo.saves).toBe(1)
+    expect((await open(db)).tasksOf(p.id)).toHaveLength(TEMPLATES[0].tasks.length)
+  })
+  it('shares the home name and backup date between tabs', async () => {
+    const [one, two] = [new BroadcastChannel(db), new BroadcastChannel(db)]
+    try {
+      const a = new Store(new LocalRepo(db), one)
+      const b = new Store(new LocalRepo(db), two)
+      await a.init()
+      await b.init()
+      a.setMeta({ homeName: 'Lake House', lastBackup: 123 })
+      await expect.poll(() => b.state.meta.homeName).toBe('Lake House')
+      b.add('lists', { name: 'From the other tab' })
+      await b.flush()
+      expect((await open(db)).state.meta).toMatchObject({ homeName: 'Lake House', lastBackup: 123 })
+    } finally {
+      one.close()
+      two.close()
+    }
+  })
+})
+
+describe('backup of deleted things', () => {
+  it('leaves out what was inside a deleted project or list, but keeps archived ones whole', async () => {
+    const [gone, archived] = s.list('projects')
+    const ph = s.add('photos', { projectId: gone.id, caption: '' }, new Blob([new Uint8Array([1])], { type: 'image/jpeg' }))
+    const list = s.list('lists')[0]
+    const item = s.add('listItems', { listId: list.id, text: 'x', done: false, refId: null })
+    const idea = s.add('ideas', { name: 'Nook', areaId: null, notes: '', colors: [], style: '', projectId: gone.id })
+    s.patch(archived, { archived: true })
+    s.setDeleted([gone.id, list.id], true)
+    await s.flush()
+    const b = readBackup(await makeBackup(s))
+    expect(b.records.some((r) => r.kind !== 'ideas' && 'projectId' in r && r.projectId === gone.id)).toBe(false)
+    expect(b.records.some((r) => r.id === item.id)).toBe(false)
+    expect(b.blobs.has(ph.id)).toBe(false)
+    expect(b.records.some((r) => r.id === idea.id)).toBe(true)
+    expect(b.records.filter((r) => r.kind === 'tasks' && r.projectId === archived.id)).toHaveLength(s.tasksOf(archived.id).length)
+  })
+  it('does not double a restored project when the backup is added as a copy', async () => {
+    const p = s.list('projects')[0]
+    const before = s.materialsOf(p.id).length
+    s.setDeleted([p.id], true)
+    await s.flush()
+    const b = readBackup(await makeBackup(s))
+    s.setDeleted([p.id], false)
+    await importCopy(s, b)
+    expect(s.materialsOf(p.id)).toHaveLength(before)
+  })
+  it('keeps before and after marks', async () => {
+    const ph = s.add('photos', { projectId: s.list('projects')[0].id, caption: '', stage: 'before' }, new Blob([new Uint8Array([1])], { type: 'image/jpeg' }))
+    await s.flush()
+    expect(readBackup(await makeBackup(s)).records.find((r) => r.id === ph.id)).toMatchObject({ stage: 'before' })
+  })
+})
+
+describe('spending', () => {
+  const p = { labor: null, contingency: 0, mode: 'DIY' as const, actual: null, targetBudget: 1000 }
+  const mat = (unitCost: number | null, purchased = false) => ({ qty: 1, unitCost, purchased })
+  it('turns from ok to near at 80% and to over past the limit', () => {
+    const level = (actual: number) => spending({ ...p, actual }, []).level
+    expect([0, 799, 800, 1000, 1000.01].map(level)).toEqual(['ok', 'ok', 'near', 'near', 'over'])
+  })
+  it('uses purchases until an actual figure is entered', () => {
+    const mats = [mat(300, true), mat(50), mat(null, true)]
+    expect(spending(p, mats)).toMatchObject({ spent: 300, fromPurchases: true })
+    expect(spending({ ...p, actual: 450 }, mats)).toMatchObject({ spent: 450, fromPurchases: false })
+  })
+  it('falls back to a complete estimate as the limit, never a partial one', () => {
+    expect(spending({ ...p, targetBudget: null }, [mat(300), mat(50)]).limit).toBe(350)
+    expect(spending({ ...p, targetBudget: null }, [mat(300), mat(null)]).limit).toBeNull()
+  })
+  it('treats any spending against a $0 limit as over', () => {
+    expect(spending({ ...p, targetBudget: 0, actual: 5 }, []).level).toBe('over')
+    expect(spending({ ...p, targetBudget: 0 }, []).level).toBe('ok')
   })
 })

@@ -13,11 +13,14 @@ export interface Backup {
 }
 
 export async function makeBackup(store: Store): Promise<Uint8Array<ArrayBuffer>> {
-  const records = [...store.state.recs.values()].filter((r) => !r.deletedAt)
+  // Deleting a project or list marks only itself, so leave out its contents here too.
+  const live = (id: string) => { const p = store.state.recs.get(id); return !!p && !p.deletedAt }
+  const records = [...store.state.recs.values()].filter((r) => !r.deletedAt
+    && (r.kind === 'listItems' ? live(r.listId) : r.kind === 'ideas' || !('projectId' in r) || live(r.projectId)))
   const files: Record<string, Uint8Array> = {}
   for (const r of records) {
     if (r.kind !== 'photos') continue
-    const b = await store.repo.getBlob(r.id)
+    const b = await store.getBlob(r.id)
     if (b) files[`photos/${r.id}.jpg`] = new Uint8Array(await b.arrayBuffer())
   }
   files['data.json'] = strToU8(JSON.stringify({ app: APP, format: 1, exportedAt: Date.now(), meta: store.state.meta, records }))
@@ -35,6 +38,7 @@ function validRec(r: unknown): r is Rec {
   if (!['v', 'createdAt', 'updatedAt', 'order'].every((k) => Number.isFinite(r[k])) || typeof r.archived !== 'boolean') return false
   if (!(TEXT[r.kind as Kind] ?? []).every((k) => typeof r[k] === 'string')) return false
   if (r.kind === 'projects' && !(isObj(r.intake) && Array.isArray(r.colors) && Number.isFinite(r.contingency))) return false
+  if (r.kind === 'photos' && r.stage !== undefined && !['', 'before', 'after'].includes(r.stage as string)) return false
   if (r.kind === 'ideas' && !Array.isArray(r.colors)) return false
   if (r.kind === 'looks') {
     const parts = r.parts

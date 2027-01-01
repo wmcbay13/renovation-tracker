@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { estimate } from '../lib/estimate'
+import { estimate, spending } from '../lib/estimate'
 import { money } from '../lib/format'
 import { roomOf } from '../data/templates'
 import { store } from '../store/store'
@@ -100,6 +100,21 @@ export function BudgetLine({ p }: { p: Project }) {
     <div className="budget-line">
       {e.state === 'partial' && <b>{money(e.total)} so far</b>} <span className="tag warn">Needs estimate</span>
       {range && <small>Rough starting range {range}</small>}
+    </div>
+  )
+}
+
+/** How much of the limit is spent. The words carry the warning too, so it never depends on color alone. */
+export function SpendBar({ p }: { p: Project }) {
+  const { spent, fromPurchases, limit, level } = spending(p, store.materialsOf(p.id))
+  const so = `${fromPurchases ? 'About ' : ''}${money(spent)}`
+  const text = limit == null ? (spent ? `${so} spent, no limit set` : 'No spending limit set')
+    : `${so} of ${money(limit)} ${p.targetBudget == null ? 'estimate' : 'limit'} spent`
+  const pct = limit == null ? 0 : limit === 0 ? (spent ? 100 : 0) : Math.min(100, (spent / limit) * 100)
+  return (
+    <div className={'spend ' + level}>
+      <div className="track" role="progressbar" aria-label="Budget spent" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-valuetext={text}><i style={{ width: `${pct}%` }} /></div>
+      <small>{text}{level === 'near' && <b> · Close to the limit</b>}{level === 'over' && <b> · Over by {money(spent - limit!)}</b>}</small>
     </div>
   )
 }

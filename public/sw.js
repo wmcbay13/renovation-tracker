@@ -1,6 +1,19 @@
 // Lets the installed app open offline. Pages are network-first; built assets have hashed names, so cache-first is safe.
 const CACHE = 'renovation-v1'
-self.addEventListener('install', () => self.skipWaiting())
+// The first visit's files load before this worker exists, so fetch the page and what it links to now.
+self.addEventListener('install', (e) => {
+  self.skipWaiting()
+  e.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE)
+      const page = await fetch('./', { cache: 'reload' })
+      if (!page.ok) throw new Error('Could not load the app')
+      const files = [...(await page.clone().text()).matchAll(/(?:src|href)="(\.\/[^"]+)"/g)].map((m) => m[1])
+      await cache.addAll(files)
+      await cache.put('./', page)
+    })(),
+  )
+})
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)
@@ -13,7 +26,8 @@ self.addEventListener('fetch', (e) => {
   }
   e.respondWith(
     (async () => {
-      const cached = await caches.match(e.request)
+      // Some servers send "Vary: Origin", which would hide files saved at install from the page's own requests.
+      const cached = await caches.match(e.request, { ignoreVary: true })
       if (hashed && cached) return cached
       try {
         return await fromNetwork()

@@ -32,7 +32,7 @@ export function Dashboard() {
       <div className="two">
         <section className="card">
           <IconTitle icon="money">Estimated and actual spend</IconTitle>
-          <div className="tiles"><div className="tile"><b>{money(total)}</b><small>Estimated</small></div><div className="tile"><b>{money(spent)}</b><small>Actually spent</small></div></div>
+          <div className="tiles"><div className="tile"><b>{est.every((x) => x.e.state === 'none') ? 'Needs estimate' : money(total)}</b><small>Estimated</small></div><div className="tile"><b>{money(spent)}</b><small>Actually spent</small></div></div>
           {gaps > 0 && <p className="note">{plural(gaps, 'project')} still {gaps === 1 ? 'needs' : 'need'} figures, so the estimate is incomplete.</p>}
           {rows.length > 0 && (
             <>
@@ -40,7 +40,7 @@ export function Dashboard() {
               <ul className="bars">{rows.map(({ p, e }) => (
                 <li key={p.id}>
                   <a href={`#/projects/${p.id}`}>{p.name}</a>
-                  <div title={`${p.name}: estimated ${money(e.total)}`}><i className="est" style={{ width: `${(e.total / top) * 70}%` }} /><small>{money(e.total)}{e.state === 'partial' && ' so far'}</small></div>
+                  <div title={`${p.name}: ${e.state === 'none' ? 'needs estimate' : `estimated ${money(e.total)}`}`}><i className="est" style={{ width: `${(e.total / top) * 70}%` }} /><small>{e.state === 'none' ? 'Needs estimate' : money(e.total)}{e.state === 'partial' && ' so far'}</small></div>
                   <div title={`${p.name}: spent ${money(p.actual ?? 0)}`}><i className="act" style={{ width: `${((p.actual ?? 0) / top) * 70}%` }} /><small>{p.actual == null ? 'Nothing recorded' : money(p.actual)}</small></div>
                 </li>))}
               </ul>

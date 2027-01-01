@@ -64,7 +64,8 @@ function IdeaCard({ i, all }: { i: Idea; all: Idea[] }) {
 function ListCard({ l, all }: { l: List; all: List[] }) {
   const items = store.list('listItems').filter((i) => i.listId === l.id)
   const links: [string, string][] = [...store.list('projects'), ...openIdeas()].map((r) => [r.id, `${r.kind === 'ideas' ? 'Idea' : 'Project'}: ${r.name}`])
-  const linked = (id: string | null) => store.get('projects', id) ?? store.get('ideas', id)
+  /** What an item links to. An idea that became a project leads to the project. */
+  const linked = (id: string | null) => { const idea = store.get('ideas', id); return store.get('projects', idea?.projectId ?? id) ?? idea }
   return (
     <article className="card">
       <header><h3>{l.name}</h3><ItemMenu rec={l} siblings={all} extra={[['Rename', async () => { const name = await promptBox('Rename list', l.name); if (name) store.patch(l, { name }) }]]} /></header>

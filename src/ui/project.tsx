@@ -7,7 +7,7 @@ import { PRIORITIES, STATUSES, type Project } from '../types'
 import { dress } from '../data/rooms'
 import { roomOf } from '../data/templates'
 import { RoomScene } from './scene'
-import { AreaLine, AreaSelect, BudgetLine, Icon, ItemMenu, Progress, Select, StatusTag } from './parts'
+import { AreaLine, AreaSelect, BudgetLine, Icon, ItemMenu, Progress, Select, SpendBar, StatusTag } from './parts'
 
 export const BUDGETS = [['', 'Any budget'], ['none', 'Needs estimate'], ['0-500', 'Under $500'], ['500-2500', '$500 to $2,500'], ['2500-10000', '$2,500 to $10,000'], ['10000-', '$10,000 and up']] as [string, string][]
 export interface Filters { area: string; status: string; priority: string; budget: string }
@@ -51,6 +51,7 @@ export function ProjectCard({ p, siblings, compact }: { p: Project; siblings?: P
       {!compact && <div className="tags"><StatusTag s={p.status} /><span className="tag">{p.priority} priority</span>{p.targetDate && <span className="tag">{dateLabel(p.targetDate)}</span>}</div>}
       <Progress done={tasks.filter((t) => t.done).length} total={tasks.length} />
       <BudgetLine p={p} />
+      <SpendBar p={p} />
       {compact && <Select label={`Status of ${p.name}`} value={p.status} options={STATUSES} onChange={(status) => store.patch(p, { status })} />}
     </article>
   )

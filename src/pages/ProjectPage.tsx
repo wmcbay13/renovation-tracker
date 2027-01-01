@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { downloadCsv, fileName, projectCsv } from '../lib/csv'
 import { estimate, lineTotal } from '../lib/estimate'
 import { proFlags } from '../lib/flags'
@@ -9,6 +9,7 @@ import { store, useStore } from '../store/store'
 import { MODES, PRIORITIES, STATUSES, type Intake, type Material, type Photo, type Project } from '../types'
 import { promptBox, toast } from '../ui/feedback'
 import { AddBox, AreaSelect, deleteRec, Empty, Field, GrowInput, Icon, IconTitle, ItemMenu, NumInput, Progress, Select } from '../ui/parts'
+import { BeforeAfter, usePhotoUrl } from '../ui/photo'
 import { SwatchPicker, StyleSelect } from '../ui/swatches'
 
 export function ProjectPage({ id }: { id: string }) {
@@ -179,6 +180,8 @@ function IntakeCard({ p }: { p: Project }) {
 
 function Photos({ projectId }: { projectId: string }) {
   const photos = store.photosOf(projectId)
+  const before = photos.find((p) => p.stage === 'before')
+  const after = photos.find((p) => p.stage === 'after')
   const [busy, setBusy] = useState(false)
   const add = async (files: FileList) => {
     setBusy(true)
@@ -193,24 +196,25 @@ function Photos({ projectId }: { projectId: string }) {
     <section className="card">
       <IconTitle icon="camera">Photos</IconTitle>
       {!photos.length && <p className="note">Add "before" shots, inspiration or product labels. Photos stay in this browser.</p>}
-      <div className="photos">{photos.map((ph) => <PhotoCard key={ph.id} ph={ph} />)}</div>
+      {before && after ? <BeforeAfter before={before} after={after} />
+        : photos.length > 0 && <p className="note">{before ? 'Now mark an "After" photo to compare them.' : after ? 'Now mark a "Before" photo to compare them.' : 'Mark one photo "Before" and one "After" to compare them with a slider.'}</p>}
+      <div className="photos">{photos.map((ph) => <PhotoCard key={ph.id} ph={ph} all={photos} />)}</div>
       <label className="btn file">{busy ? 'Adding…' : 'Add photos'}<input type="file" accept="image/*" multiple disabled={busy} onChange={(e) => { const i = e.target; if (i.files?.length) void add(i.files).finally(() => { i.value = '' }) }} /></label>
     </section>
   )
 }
-function PhotoCard({ ph }: { ph: Photo }) {
-  const [url, setUrl] = useState('')
-  useEffect(() => {
-    let u = ''
-    let live = true
-    // Wait for any save in progress, so a photo added a moment ago is readable.
-    void store.flush().then(() => store.repo.getBlob(ph.id)).then((b) => { if (b && live) setUrl((u = URL.createObjectURL(b))) })
-    return () => { live = false; if (u) URL.revokeObjectURL(u) }
-  }, [ph.id])
+function PhotoCard({ ph, all }: { ph: Photo; all: Photo[] }) {
+  const url = usePhotoUrl(ph.id)
+  // Each side of the slider holds one photo, so choosing a new one frees the old.
+  const mark = (stage: 'before' | 'after') => store.together(() => {
+    for (const x of all) if (x.id !== ph.id && x.stage === stage) store.patch(x, { stage: '' })
+    store.patch(ph, { stage: ph.stage === stage ? '' : stage })
+  })
   return (
     <figure>
       {url && <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={ph.caption || 'Project photo'} /></a>}
       <figcaption><button className="link" onClick={async () => { const c = await promptBox('Photo caption', ph.caption); if (c) store.patch(ph, { caption: c }) }}>{ph.caption || 'Add caption'}</button><button className="icon-btn" aria-label="Delete photo" onClick={() => void deleteRec(ph)}>✕</button></figcaption>
+      <div className="stages" role="group" aria-label="Use in before and after">{(['before', 'after'] as const).map((x) => <button key={x} className="btn small" aria-pressed={ph.stage === x} onClick={() => mark(x)}>{x === 'before' ? 'Before' : 'After'}</button>)}</div>
     </figure>
   )
 }
